@@ -169,16 +169,7 @@ void rdbCheckHandleCrash(int sig, siginfo_t *info, void *secret) {
 }
 
 void rdbCheckSetupSignals(void) {
-    struct sigaction act;
-
-    sigemptyset(&act.sa_mask);
-    act.sa_flags = SA_NODEFER | SA_RESETHAND | SA_SIGINFO;
-    act.sa_sigaction = rdbCheckHandleCrash;
-    sigaction(SIGSEGV, &act, NULL);
-    sigaction(SIGBUS, &act, NULL);
-    sigaction(SIGFPE, &act, NULL);
-    sigaction(SIGILL, &act, NULL);
-    sigaction(SIGABRT, &act, NULL);
+    printf("STUB - Hermit has no signals\n");
 }
 
 /* Check the specified RDB file. Return 0 if the RDB looks sane, otherwise

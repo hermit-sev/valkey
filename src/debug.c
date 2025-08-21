@@ -42,7 +42,6 @@
 
 #include <arpa/inet.h>
 #include <signal.h>
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -1998,7 +1997,12 @@ int memtest_test_linux_anonymous_maps(void) {
 
 static void killMainThread(void) {
     int err;
+
+    #ifdef __hermit__
+    if (pthread_self().p != server.main_thread_id.p && pthread_cancel(server.main_thread_id) == 0) {
+    #else
     if (pthread_self() != server.main_thread_id && pthread_cancel(server.main_thread_id) == 0) {
+    #endif
         if ((err = pthread_join(server.main_thread_id, NULL)) != 0) {
             serverLog(LL_WARNING, "main thread can not be joined: %s", strerror(err));
         } else {
@@ -2037,56 +2041,11 @@ void doFastMemoryTest(void) {
  * bytes, searching for E8 (callq) opcodes, and dumping the symbols
  * and the call offset if they appear to be valid. */
 void dumpX86Calls(void *addr, size_t len) {
-    size_t j;
-    unsigned char *p = addr;
-    Dl_info info;
-    /* Hash table to best-effort avoid printing the same symbol
-     * multiple times. */
-    unsigned long ht[256] = {0};
-
-    if (len < 5) return;
-    for (j = 0; j < len - 4; j++) {
-        if (p[j] != 0xE8) continue; /* Not an E8 CALL opcode. */
-        unsigned long target = (unsigned long)addr + j + 5;
-        uint32_t tmp;
-        memcpy(&tmp, p + j + 1, sizeof(tmp));
-        target += tmp;
-        if (dladdr((void *)target, &info) != 0 && info.dli_sname != NULL) {
-            if (ht[target & 0xff] != target) {
-                printf("Function at 0x%lx is %s\n", target, info.dli_sname);
-                ht[target & 0xff] = target;
-            }
-            j += 4; /* Skip the 32 bit immediate. */
-        }
-    }
+    printf("STUB - dumpX86Calls not implemented for hermit\n");
 }
 
 void dumpCodeAroundEIP(void *eip) {
-    Dl_info info;
-    if (dladdr(eip, &info) != 0) {
-        serverLog(LL_WARNING | LL_RAW,
-                  "\n------ DUMPING CODE AROUND EIP ------\n"
-                  "Symbol: %s (base: %p)\n"
-                  "Module: %s (base %p)\n"
-                  "$ xxd -r -p /tmp/dump.hex /tmp/dump.bin\n"
-                  "$ objdump --adjust-vma=%p -D -b binary -m i386:x86-64 /tmp/dump.bin\n"
-                  "------\n",
-                  info.dli_sname, info.dli_saddr, info.dli_fname, info.dli_fbase, info.dli_saddr);
-        size_t len = (long)eip - (long)info.dli_saddr;
-        unsigned long sz = sysconf(_SC_PAGESIZE);
-        if (len < 1 << 13) { /* we don't have functions over 8k (verified) */
-            /* Find the address of the next page, which is our "safety"
-             * limit when dumping. Then try to dump just 128 bytes more
-             * than EIP if there is room, or stop sooner. */
-            void *base = (void *)info.dli_saddr;
-            unsigned long next = ((unsigned long)eip + sz) & ~(sz - 1);
-            unsigned long end = (unsigned long)eip + 128;
-            if (end > next) end = next;
-            len = end - (unsigned long)base;
-            serverLogHexDump(LL_WARNING, "dump of function", base, len);
-            dumpX86Calls(base, len);
-        }
-    }
+    printf("STUB - dumpCodeAroundEIP not implemented for hermit\n");
 }
 
 void invalidFunctionWasCalled(void) {
@@ -2095,119 +2054,19 @@ void invalidFunctionWasCalled(void) {
 typedef void (*invalidFunctionWasCalledType)(void);
 
 __attribute__((noinline)) static void sigsegvHandler(int sig, siginfo_t *info, void *secret) {
-    UNUSED(secret);
-    UNUSED(info);
-    int print_full_crash_info = 1;
-    /* Check if it is safe to enter the signal handler. second thread crashing at the same time will deadlock. */
-    if (pthread_mutex_lock(&signal_handler_lock) == EDEADLK) {
-        /* If this thread already owns the lock (meaning we crashed during handling a signal) switch
-         * to printing the minimal information about the crash. */
-        serverLogRawFromHandler(LL_WARNING,
-                                "Crashed running signal handler. Providing reduced version of recursive crash report.");
-        print_full_crash_info = 0;
-    }
-
-    bugReportStart();
-    serverLog(LL_WARNING, SERVER_NAME " %s crashed by signal: %d, si_code: %d", VALKEY_VERSION, sig, info->si_code);
-    if (sig == SIGSEGV || sig == SIGBUS) {
-        serverLog(LL_WARNING, "Accessing address: %p", (void *)info->si_addr);
-    }
-    if (info->si_code == SI_USER && info->si_pid != -1) {
-        serverLog(LL_WARNING, "Killed by PID: %ld, UID: %d", (long)info->si_pid, info->si_uid);
-    }
-
-#ifdef HAVE_BACKTRACE
-    ucontext_t *uc = (ucontext_t *)secret;
-    void *eip = getAndSetMcontextEip(uc, NULL);
-    if (eip != NULL) {
-        serverLog(LL_WARNING, "Crashed running the instruction at: %p", eip);
-    }
-
-    if (eip == info->si_addr) {
-        /* When eip matches the bad address, it's an indication that we crashed when calling a non-mapped
-         * function pointer. In that case the call to backtrace will crash trying to access that address and we
-         * won't get a crash report logged. Set it to a valid point to avoid that crash. */
-
-        /* This trick allow to avoid compiler warning */
-        void *ptr;
-        invalidFunctionWasCalledType *ptr_ptr = (invalidFunctionWasCalledType *)&ptr;
-        *ptr_ptr = invalidFunctionWasCalled;
-        getAndSetMcontextEip(uc, ptr);
-    }
-
-    /* When printing the reduced crash info, just print the current thread
-     * to avoid race conditions with the multi-threaded stack collector. */
-    logStackTrace(eip, 1, !print_full_crash_info);
-
-    if (eip == info->si_addr) {
-        /* Restore old eip */
-        getAndSetMcontextEip(uc, eip);
-    }
-
-    logRegisters(uc);
-#endif
-
-    if (print_full_crash_info) printCrashReport();
-
-#ifdef HAVE_BACKTRACE
-    if (eip != NULL) dumpCodeAroundEIP(eip);
-#endif
-
-    bugReportEnd(1, sig);
+    printf("STUB - signals not implemented for hermit\n");
 }
 
 void setupDebugSigHandlers(void) {
-    setupStacktracePipe();
-
-    setupSigSegvHandler();
-
-    struct sigaction act;
-
-    sigemptyset(&act.sa_mask);
-    act.sa_flags = SA_SIGINFO;
-    act.sa_sigaction = sigalrmSignalHandler;
-    sigaction(SIGALRM, &act, NULL);
+    printf("STUB - signals not implemented for hermit\n");
 }
 
 void setupSigSegvHandler(void) {
-    /* Initialize the signal handler lock.
-    Attempting to initialize an already initialized mutex or mutexattr results in undefined behavior. */
-    if (!signal_handler_lock_initialized) {
-        /* Set signal handler with error checking attribute. re-lock within the same thread will error. */
-        pthread_mutexattr_init(&signal_handler_lock_attr);
-        pthread_mutexattr_settype(&signal_handler_lock_attr, PTHREAD_MUTEX_ERRORCHECK);
-        pthread_mutex_init(&signal_handler_lock, &signal_handler_lock_attr);
-        signal_handler_lock_initialized = 1;
-    }
-
-    struct sigaction act;
-
-    sigemptyset(&act.sa_mask);
-    /* SA_NODEFER to disables adding the signal to the signal mask of the
-     * calling process on entry to the signal handler unless it is included in the sa_mask field. */
-    /* SA_SIGINFO flag is set to raise the function defined in sa_sigaction.
-     * Otherwise, sa_handler is used. */
-    act.sa_flags = SA_NODEFER | SA_SIGINFO;
-    act.sa_sigaction = sigsegvHandler;
-    if (server.crashlog_enabled) {
-        sigaction(SIGSEGV, &act, NULL);
-        sigaction(SIGBUS, &act, NULL);
-        sigaction(SIGFPE, &act, NULL);
-        sigaction(SIGILL, &act, NULL);
-        sigaction(SIGABRT, &act, NULL);
-    }
+    printf("STUB - signals not implemented for hermit\n");
 }
 
 void removeSigSegvHandlers(void) {
-    struct sigaction act;
-    sigemptyset(&act.sa_mask);
-    act.sa_flags = SA_NODEFER | SA_RESETHAND;
-    act.sa_handler = SIG_DFL;
-    sigaction(SIGSEGV, &act, NULL);
-    sigaction(SIGBUS, &act, NULL);
-    sigaction(SIGFPE, &act, NULL);
-    sigaction(SIGILL, &act, NULL);
-    sigaction(SIGABRT, &act, NULL);
+    printf("STUB - signals not implemented for hermit\n");
 }
 
 void printCrashReport(void) {
@@ -2292,26 +2151,7 @@ void serverLogHexDump(int level, char *descr, void *value, size_t len) {
 #include <sys/time.h>
 
 void sigalrmSignalHandler(int sig, siginfo_t *info, void *secret) {
-#ifdef HAVE_BACKTRACE
-    ucontext_t *uc = (ucontext_t *)secret;
-#else
-    (void)secret;
-#endif
-    UNUSED(sig);
-
-    /* SIGALRM can be sent explicitly to the process calling kill() to get the stacktraces,
-       or every watchdog_period interval. In the last case, si_pid is not set */
-    if (info->si_pid == 0) {
-        serverLogRawFromHandler(LL_WARNING, "\n--- WATCHDOG TIMER EXPIRED ---");
-    } else {
-        serverLogRawFromHandler(LL_WARNING, "\nReceived SIGALRM");
-    }
-#ifdef HAVE_BACKTRACE
-    logStackTrace(getAndSetMcontextEip(uc, NULL), 1, 0);
-#else
-    serverLogRawFromHandler(LL_WARNING, "Sorry: no support for backtrace().");
-#endif
-    serverLogRawFromHandler(LL_WARNING, "--------\n");
+    printf("STUB - signals not implemented for hermit\n");
 }
 
 /* Schedule a SIGALRM delivery after the specified period in milliseconds.

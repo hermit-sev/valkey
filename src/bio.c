@@ -323,8 +323,13 @@ void bioKillThreads(void) {
     unsigned long j;
 
     for (j = 0; j < BIO_WORKER_NUM; j++) {
+        #ifdef __hermit__
+        if (bio_threads[j].p == pthread_self().p) continue;
+        if (bio_threads[j].p && pthread_cancel(bio_threads[j]) == 0) {
+        #else
         if (bio_threads[j] == pthread_self()) continue;
         if (bio_threads[j] && pthread_cancel(bio_threads[j]) == 0) {
+        #endif
             if ((err = pthread_join(bio_threads[j], NULL)) != 0) {
                 serverLog(LL_WARNING, "Bio worker thread #%lu can not be joined: %s", j, strerror(err));
             } else {

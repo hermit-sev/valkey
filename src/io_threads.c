@@ -276,16 +276,30 @@ static void createIOThread(int id) {
  * Called on server shutdown */
 static void shutdownIOThread(int id) {
     int err;
+
     pthread_t tid = io_threads[id];
-    if (tid == pthread_self()) return;
-    if (tid == 0) return;
+    #ifdef __hermit__
+        if (tid.p == pthread_self().p) return;
+        if (tid.p == 0) return;
+    #else
+        if (tid == pthread_self()) return;
+        if (tid == 0) return;
+    #endif
 
     pthread_cancel(tid);
 
     if ((err = pthread_join(tid, NULL)) != 0) {
-        serverLog(LL_WARNING, "IO thread(tid:%lu) can not be joined: %s", (unsigned long)tid, strerror(err));
+        #ifdef __hermit__
+            serverLog(LL_WARNING, "IO thread(tid:%lu) can not be joined: %s", (unsigned long)tid.p, strerror(err));
+        #else
+            serverLog(LL_WARNING, "IO thread(tid:%lu) can not be joined: %s", (unsigned long)tid, strerror(err));
+        #endif
     } else {
-        serverLog(LL_NOTICE, "IO thread(tid:%lu) terminated", (unsigned long)tid);
+        #ifdef __hermit__
+            serverLog(LL_NOTICE, "IO thread(tid:%lu) terminated", (unsigned long)tid.p);
+        #else
+            serverLog(LL_NOTICE, "IO thread(tid:%lu) terminated", (unsigned long)tid);
+        #endif
     }
 
     IOJobQueue_cleanup(&io_jobs[id]);
