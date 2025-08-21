@@ -277,15 +277,15 @@ static void createIOThread(int id) {
 static void shutdownIOThread(int id) {
     int err;
     pthread_t tid = io_threads[id];
-    if (tid == pthread_self()) return;
-    if (tid == 0) return;
+    if (tid.p == pthread_self().p) return;
+    if (tid.p == 0) return;
 
     pthread_cancel(tid);
 
     if ((err = pthread_join(tid, NULL)) != 0) {
-        serverLog(LL_WARNING, "IO thread(tid:%lu) can not be joined: %s", (unsigned long)tid, strerror(err));
+        serverLog(LL_WARNING, "IO thread(tid:%lu) can not be joined: %s", (unsigned long)tid.p, strerror(err));
     } else {
-        serverLog(LL_NOTICE, "IO thread(tid:%lu) terminated", (unsigned long)tid);
+        serverLog(LL_NOTICE, "IO thread(tid:%lu) terminated", (unsigned long)tid.p);
     }
 
     IOJobQueue_cleanup(&io_jobs[id]);

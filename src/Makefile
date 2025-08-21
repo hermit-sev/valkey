@@ -136,7 +136,7 @@ ifeq ($(DEBUG_FORCE_DEFRAG), yes)
 endif
 
 FINAL_CFLAGS=$(STD) $(WARN) $(OPT) $(DEBUG) $(CFLAGS) $(SERVER_CFLAGS)
-FINAL_LDFLAGS=$(LDFLAGS) $(OPT) $(SERVER_LDFLAGS) $(DEBUG)
+FINAL_LDFLAGS=$(LDFLAGS) $(OPT) $(SERVER_LDFLAGS) $(DEBUG) --verbose
 FINAL_LIBS=-lm
 DEBUG=-g -ggdb
 
@@ -229,8 +229,8 @@ ifeq ($(uname_S),Haiku)
 	FINAL_LIBS+= -lpthread
 else
 	# All the other OSes (notably Linux)
-	FINAL_LDFLAGS+= -rdynamic
-	FINAL_LIBS+=-ldl -pthread -lrt
+	# FINAL_LDFLAGS+= -rdynamic
+	FINAL_LIBS+=-pthread
 endif
 endif
 endif
