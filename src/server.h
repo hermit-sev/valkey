@@ -48,7 +48,6 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <pthread.h>
-#include <syslog.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <signal.h>
