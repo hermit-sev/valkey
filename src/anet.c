@@ -541,22 +541,6 @@ static int anetListen(char *err, int s, struct sockaddr *sa, socklen_t len, int 
 
     if (sa->sa_family == AF_LOCAL && perm) chmod(((struct sockaddr_un *)sa)->sun_path, perm);
 
-    if (sa->sa_family == AF_LOCAL && group != NULL) {
-        struct group *grp;
-        if ((grp = getgrnam(group)) == NULL) {
-            anetSetError(err, "getgrnam error for group '%s': %s", group, strerror(errno));
-            close(s);
-            return ANET_ERR;
-        }
-
-        /* Owner of the socket remains same. */
-        if (chown(((struct sockaddr_un *)sa)->sun_path, -1, grp->gr_gid) == -1) {
-            anetSetError(err, "chown error for group '%s': %s", group, strerror(errno));
-            close(s);
-            return ANET_ERR;
-        }
-    }
-
     if (listen(s, backlog) == -1) {
         anetSetError(err, "listen: %s", strerror(errno));
         close(s);
